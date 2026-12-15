@@ -17,7 +17,7 @@ This is a source review and decision record. Current MCP discovery remains autho
 | Persistent command-read lifecycle | `command.read` accepts shells/ordinary PTYs with read-only annotations. `command.observePersistentPty` supplies the persistent kind internally and retains destructive native observer cleanup. | Input/output identities are disjoint. Both native PTY replay paths still cross the HTTP boundary and retain metadata-unavailable evidence. |
 | Token activity versus quota | `opencode.usage` is OpenCode-only; `codex.quota {}` uses the existing read-only plugin RPC without a model turn. | The real native client reaches the installed workspace RPC harness, returns sanitized windows, and issues no native model calls. HTTP cancellation still aborts quota collection. |
 
-Caller migration is documented in [the README](../README.md#mcp-tool-contracts-in-015). Catalog discovery measures 71 core tools and 25 optional browser tools, still 96 total; the goal is clearer contracts rather than a fixed tool count.
+Caller migration is documented in [the 0.15 README](https://github.com/Jesrey0/opencode-connect/blob/8b708adf3ea680bbee8802e7b82e0a596ff231bd/README.md#mcp-tool-contracts-in-015). Catalog discovery measures 71 core tools and 25 optional browser tools, still 96 total; the goal is clearer contracts rather than a fixed tool count.
 
 | Serialized discovery measurement | Review baseline 0.14.2 | Implemented 0.15.0 |
 | --- | ---: | ---: |

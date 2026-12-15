@@ -30,8 +30,7 @@ terminal client delegation. Codex uses its own native tools. Runtime-context
 separation does not imply a separate Linux account or container; the selected
 native mode owns its sandbox and approval restrictions.
 
-Plugin `0.4.0` adds `pluginIdentity` to the existing status RPC without changing
-the method set or admitting a model turn. Identity is captured from the loaded
+The status RPC reports `pluginIdentity` without starting a model turn. Identity is captured from the loaded
 module's package at import time, independent of cwd or moving release pointers.
 It reports package version, the declared `nativeVersion` pin, and source or
 package-relative build-record evidence. Missing/malformed metadata is explicit;
@@ -291,7 +290,7 @@ remove native conversations. Answers cap at 64 KiB and history at 128 messages
 and 256 KiB of text, with explicit truncation and completeness flags. RPC errors
 omit provider bodies. Prompt admission supplies no canonical user message ID,
 and inspection and bounded waiting observe the current session turn; exact-prompt
-selection is unsupported. History replay recovers native message IDs, while a
-restarted adapter recovers conversation history but reports execution outcome as
-unknown. Native session listing and deletion require their advertised
+selection is unsupported. After a restart, the adapter reads native message IDs and checks
+the newest turn status separately. If the last message is a user prompt, the
+result has no answer text or assistant ID. See [Historical turn outcomes](#historical-turn-outcomes). Native session listing and deletion require their advertised
 capabilities. Plugin disposal interrupts and reaps active children.

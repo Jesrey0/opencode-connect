@@ -151,7 +151,7 @@ post-turn chat acceptance. See the
 
 ## Catalog organization
 
-The 0.17.0 public catalog groups host work by resource: `file.*`, `git.*`,
+The public catalog groups host work by resource: `file.*`, `git.*`,
 `command.*`, `terminal.*` and `browser.*`. `connector.readiness` reports connector
 and native-service availability. `opencode.*` is the unified worker control
 surface, including the Codex plugin and `opencode.codexQuota`; the runtime selector
@@ -177,7 +177,7 @@ aliases are retained; see [Catalog migration](catalog-migration.md).
 | `terminal.read` | Read-only ordinary PTY replay using its UTF-16 cursor |
 | `terminal.observePersistent` | Persistent replay with native observer exit cleanup; can remove the exited handle |
 | `command.remove` | Terminate and forget one shell handle |
-| `terminal.remove`, `terminal.resize`, `terminal.input`, `terminal.interrupt`, `terminal.sendCtrlD` | One purpose-specific ordinary/persistent PTY control each |
+| `terminal.remove`, `terminal.resize`, `terminal.input` | Remove or resize a PTY, or send literal text or a control key |
 
 Each operation supplies an absolute `cwd`; responses return the native canonical
 `location` and `cwd` where applicable. Save native `id`, canonical location and
@@ -364,8 +364,9 @@ Socket detach is not process exit. Input returns `inputSent` and
 bounded 250 ms send window helps transport delivery but proves no execution.
 Never retry uncertain input automatically. Persistent input requires native
 controller role; `takeover: true` explicitly requests ownership when needed.
-`terminal.sendCtrlD` sends a terminal character, not pipe EOF. Shells support removal only;
-use PTY input/interrupt/resize for interactive work. Read limits default to 12,000
+Send exactly one of `text` or `key` through `terminal.input`. The keys `Ctrl+C`
+and `Ctrl+D` send control characters. Ctrl+D does not close a pipe. Check the
+terminal output after sending input. Shells support removal only. Read limits default to 12,000
 and cap at 65,536 bytes/code units; live read waits cap at 2 s, attachment/replay
 at 5 s. Shell timeout defaults to 120 s and caps at 24 hours.
 
@@ -717,7 +718,8 @@ can establish the newest terminal turn when its thread identity and session
 revision match. Such results carry `outcomeBasis: "nativeTurnHistory"`; missing,
 in-progress or mismatched evidence leaves outcome unknown and wait returns
 `executionUnavailable`. Recovered mode remains unknown even when a turn outcome
-is verified.
+is verified. If replay ends with a user prompt, the result has empty text and a
+null assistant ID. A previous reply remains available only in message history.
 
 For a supervised turn, result text and `assistantMessageId` refer to the latest
 native assistant message; earlier assistant messages remain in the session

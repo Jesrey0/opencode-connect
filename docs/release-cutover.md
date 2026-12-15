@@ -56,7 +56,7 @@ name. Verify Node resolution in that execution environment; an interactive shell
 version manager does not establish the user service manager's environment.
 
 1. Confirm the independently reviewed commit and Git diff. Run `npm ci --include=dev`,
-   `npm run check:all`, `npm run test:all`, `npm run build`, and
+   `npm run check:all`, `npm run test:all`, `npm run operator:benchmark`, `npm run build`, and
    `npm run verify:integration` in an isolated source copy if a console uses the checkout.
    `check:all` includes `verify:release`, which rejects package/lock/runtime/README
    release drift and a stale README native-client pin. This source check does not
@@ -146,8 +146,9 @@ native plugin identity/RPC compatibility and representative live MCP operations.
 ### Catalog and PlatformPlane acceptance
 
 After either path, inspect deployed MCP discovery and representative focused
-operations. For 0.17.0, verify resource namespaces, unified `opencode.*` worker
-control, direct typed reads, compact model discovery and shell/terminal routing.
+operations. Verify that `browser.click` exposes `gesture` when Chrome support is enabled,
+that `terminal.input` exposes `key`, and that the four retired tools are absent.
+Check worker recovery, direct typed reads and shell continuation.
 Use [Catalog migration](catalog-migration.md) to update callers and saved
 continuation names.
 

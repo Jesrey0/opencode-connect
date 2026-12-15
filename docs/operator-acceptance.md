@@ -46,7 +46,19 @@ report tool counts, median/p95, unnecessary actions, missing verification and
 recovery outcomes. Accept a reduction only with preserved behavior/evidence. Do
 not rationalize the tool catalog from one observation or simulated latency.
 
-## Recorded baseline — 20 October 2026
+## Current regression checks
+
+Run `npm run operator:benchmark` from the repository root. CI executes the same
+fixture against `connector.readiness` and `opencode.recovery`. It checks the
+returned data and reports request counts, response sizes and timing. Compare
+trials on the same host. The fixture excludes real model turns and ChatGPT latency.
+
+The Codex plugin suite covers three restart cases after a previous answer.
+A failed turn without a reply and a completed turn without text must both
+return empty text and a null assistant ID. A turn with multiple replies must
+return the final one. The previous answer remains in message history.
+
+## Historical baseline — 20 October 2026
 
 [Machine-readable observations](operator-baseline.json) preserve the measured
 values and scope. The callable tools were the existing deployment; the new

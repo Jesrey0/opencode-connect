@@ -105,7 +105,7 @@ test("actual MCP discovery publishes compact browser inputs with readable workfl
     const reply = await response.json() as any;
     assert.equal(response.status, 200, JSON.stringify(reply));
     const tools = reply.result.tools as any[];
-    assert.equal(tools.length, 25);
+    assert.equal(tools.length, 23);
     const total = tools.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool.inputSchema)), 0);
     assert.ok(total < 49000, "Browser input discovery stays below 49 KB; baseline was 81,835 bytes: " + total);
     const workflow = tools.find(tool => tool.name === "browser.workflow").inputSchema;

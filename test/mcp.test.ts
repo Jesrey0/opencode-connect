@@ -25,10 +25,10 @@ test("MCP discovery uses resource groups and unified OpenCode worker names with 
   const fixture = await mcpFixture(nativeFixture(() => { throw new Error("discovery must not access runtime"); }));
   try {
     const { tools } = await fixture.client.listTools();
-    const focused = ["file.list", "file.read", "file.find", "git.repository", "git.status", "git.branches", "git.diff", "command.list", "terminal.list", "terminal.screen", "terminal.snapshot", "git.worktrees", "git.createWorktree", "git.removeWorktree", "git.refreshWorktrees", "command.run", "terminal.start", "terminal.startPersistent", "command.read", "terminal.observePersistent", "terminal.read", "terminal.remove", "command.remove", "terminal.resize", "terminal.input", "terminal.interrupt", "terminal.sendCtrlD"];
+    const focused = ["file.list", "file.read", "file.find", "git.repository", "git.status", "git.branches", "git.diff", "command.list", "terminal.list", "terminal.screen", "terminal.snapshot", "git.worktrees", "git.createWorktree", "git.removeWorktree", "git.refreshWorktrees", "command.run", "terminal.start", "terminal.startPersistent", "command.read", "terminal.observePersistent", "terminal.read", "terminal.remove", "command.remove", "terminal.resize", "terminal.input"];
     const queries = ["opencode.sessionDiff", "opencode.inbox", "opencode.skill", "opencode.toolCalls", "opencode.toolCall", "opencode.models", "opencode.agents", "opencode.agent", "opencode.messages", "opencode.message", "opencode.permissions", "opencode.savedApprovals", "opencode.runtime", "opencode.skills", "opencode.providers", "opencode.usage", "opencode.sessions", "opencode.session"];
     const actions = ["steer", "cancelInbox", "updateInbox", "compact", "command", "invokeSkill", "interrupt", "respondPermission", "respondForm", "cancelForm", "delete", "revertStage", "revertClear", "revertCommit", "switchModel", "switchAgent", "setPermissions", "removeSavedApproval", "synthetic"].map(action => `opencode.${action === "command" ? "invokeCommand" : action}`);
-    assert.equal(tools.length, 74);
+    assert.equal(tools.length, 72);
     assert.deepEqual(tools.map((t) => t.name).sort(), ["connector.readiness", "opencode.recovery", "opencode.create", "opencode.continue", "opencode.fork", "opencode.wait", "opencode.activity", "opencode.result", ...queries, ...actions, "opencode.codexQuota", "file.write", ...focused].sort());
     // OpenAI plugin reference/guidelines reviewed 2026-10-15; see
     // docs/chatgpt-mcp-review.md for sources and behavior justifications.
@@ -37,7 +37,7 @@ test("MCP discovery uses resource groups and unified OpenCode worker names with 
       ["file.write", false, true, false, false],
       ["command.read", true, false, false, true], ["terminal.read", true, false, false, true], ["terminal.observePersistent", false, true, false, false], ["opencode.codexQuota", true, false, false, true],
       ...["file.list", "file.read", "file.find", "git.repository", "git.status", "git.branches", "git.diff", "command.list", "terminal.list", "terminal.screen", "terminal.snapshot", "git.worktrees"].map(name => [name, true, false, false, true] as const),
-      ...["git.createWorktree", "git.removeWorktree", "command.run", "terminal.start", "terminal.startPersistent", "command.remove", "terminal.remove", "terminal.input", "terminal.interrupt", "terminal.sendCtrlD"].map(name => [name, false, true, (name.startsWith("command.") || name.startsWith("terminal.")), false] as const),
+      ...["git.createWorktree", "git.removeWorktree", "command.run", "terminal.start", "terminal.startPersistent", "command.remove", "terminal.remove", "terminal.input"].map(name => [name, false, true, (name.startsWith("command.") || name.startsWith("terminal.")), false] as const),
       ...["opencode.steer", "opencode.compact", "opencode.invokeCommand", "opencode.invokeSkill", "opencode.interrupt", "opencode.respondPermission", "opencode.respondForm", "opencode.revertCommit", "opencode.removeSavedApproval", "opencode.synthetic"].map(name => [name, false, true, ["opencode.steer", "opencode.compact", "opencode.invokeCommand", "opencode.invokeSkill", "opencode.interrupt", "opencode.respondPermission", "opencode.respondForm", "opencode.revertCommit", "opencode.synthetic"].includes(name), false] as const),
       ...["opencode.updateInbox", "opencode.switchModel", "opencode.switchAgent", "opencode.setPermissions"].map(name => [name, false, false, false, true] as const),
       ...["opencode.cancelInbox", "opencode.cancelForm", "opencode.delete"].map(name => [name, false, true, false, false] as const),
@@ -69,7 +69,7 @@ test("focused host and command tools have unique purpose-specific schemas and tr
     const { tools } = await fixture.client.listTools();
     assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
     const reads = ["opencode.sessionDiff", "opencode.inbox", "opencode.skill", "opencode.toolCalls", "opencode.toolCall", "opencode.models", "opencode.agents", "opencode.agent", "opencode.messages", "opencode.message", "opencode.permissions", "opencode.savedApprovals", "opencode.runtime", "opencode.skills", "opencode.providers", "opencode.usage", "opencode.sessions", "opencode.session"];
-    for (const name of ["file.list", "file.read", "file.find", "git.repository", "git.status", "git.branches", "git.diff", "command.list", "terminal.list", "terminal.screen", "terminal.snapshot", "git.worktrees", "git.createWorktree", "git.removeWorktree", "git.refreshWorktrees", "command.run", "terminal.start", "terminal.startPersistent", "command.remove", "terminal.resize", "terminal.input", "terminal.interrupt", "terminal.sendCtrlD", ...reads]) {
+    for (const name of ["file.list", "file.read", "file.find", "git.repository", "git.status", "git.branches", "git.diff", "command.list", "terminal.list", "terminal.screen", "terminal.snapshot", "git.worktrees", "git.createWorktree", "git.removeWorktree", "git.refreshWorktrees", "command.run", "terminal.start", "terminal.startPersistent", "command.remove", "terminal.resize", "terminal.input", ...reads]) {
       const tool = tools.find(candidate => candidate.name === name);
       assert.ok(tool, `missing ${name}`);
       assert.ok(tool.description?.trim());
@@ -131,7 +131,7 @@ test("focused output contracts reject unrelated operation results and retain typ
     ["git.createWorktree", { action: "create", projectId: "p", directory: "/workspace/new", persisted: true }, { action: "remove", projectId: "p", directory: "/workspace/new", persisted: true, removed: true }],
     ["terminal.start", { ...command, kind: "pty", cursorUnit: "utf16CodeUnits" }, { ...command, kind: "shell" }],
     ["command.remove", { kind: "shell", location, id: "job", removed: true }, { kind: "pty", location, id: "job", cwd: "/workspace", status: "running", pid: 1, exitCode: null, resized: true }],
-    ["terminal.interrupt", { kind: "pty", location, id: "job", action: "interrupt", inputSent: true, acknowledged: false, delivery: "unacknowledged" }, { kind: "pty", location, id: "job", action: "ctrlD", inputSent: true, acknowledged: false, delivery: "unacknowledged" }],
+    ["terminal.input", { kind: "pty", location, id: "job", action: "interrupt", inputSent: true, acknowledged: false, delivery: "unacknowledged" }, { kind: "pty", location, id: "job", removed: true }],
     ["opencode.cancelForm", { action: "cancelForm", sessionId: "s", formId: "f", cancelled: true }, { action: "delete", runtime: "opencode", sessionId: "s", deleted: true }],
   ] as const;
   try {

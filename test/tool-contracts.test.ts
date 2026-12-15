@@ -8,13 +8,13 @@ import { OpenCodeBackend } from "../src/opencode.js";
 import { HostBackend } from "../src/host.js";
 import { BrowserBackend } from "../src/browser/backend.js";
 import { browserActionInputs, browserInputs } from "../src/browser/schemas.js";
-import { nativeFixture } from "./native-fixture.js";
+import { FakeSocket, meta, nativeFixture } from "./native-fixture.js";
 
-async function fixture(handler: Parameters<typeof nativeFixture>[0] = () => { throw new Error("unexpected native request"); }, browser?: BrowserBackend) {
+async function fixture(handler: Parameters<typeof nativeFixture>[0] = () => { throw new Error("unexpected native request"); }, browser?: BrowserBackend, socket?: () => WebSocket) {
   const native = nativeFixture(handler);
   let connections = 0;
   const connect = async () => { connections++; return native.connection; };
-  const server = createServer(new OpenCodeBackend(connect), new HostBackend(connect), undefined, browser);
+  const server = createServer(new OpenCodeBackend(connect), new HostBackend(connect, socket), undefined, browser);
   const client = new Client({ name: "focused-contract-test", version: "1" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a); await client.connect(b);
@@ -171,6 +171,46 @@ test("shell and terminal reads have disjoint identities, cursors and lifecycle a
   } finally { await f.close(); }
 });
 
+test("terminal.input sends exactly one text or control sequence and never acknowledges delivery", async () => {
+  const sockets: FakeSocket[] = [];
+  const location = { directory: "/tmp" };
+  const f = await fixture(r => {
+    if (r.path === "/api/location") return location;
+    if (r.path.endsWith("connect-token")) return { location, data: { ticket: "fixture", expires_in: 10 } };
+    return { location, data: { id: "pty", cwd: "/tmp", status: "running", pid: 1 } };
+  }, undefined, () => {
+    const socket = new FakeSocket();
+    sockets.push(socket);
+    queueMicrotask(() => socket.frame(meta(0)));
+    return socket.asWebSocket();
+  });
+  const name = "terminal.input";
+  const base = { cwd: "/tmp", kind: "pty", id: "pty" };
+  try {
+    for (const extra of [{}, { key: "Ctrl+C", text: "retry" }, { key: "Enter" }, { kind: "shell", text: "x" }, { action: "interrupt", text: "x" }]) {
+      const args = { ...base, ...extra };
+      assert.equal(f.validate(name, args), false);
+      assert.equal((await f.client.callTool({ name, arguments: args })).isError, true);
+    }
+    assert.equal(f.connections(), 0);
+    for (const [payload, action, sent] of [
+      [{ text: "Ctrl+C" }, "input", "Ctrl+C"],
+      [{ key: "Ctrl+C" }, "interrupt", "\u0003"],
+      [{ key: "Ctrl+D" }, "ctrlD", "\u0004"],
+    ] as const) {
+      const args = { ...base, ...payload };
+      assert.ok(f.validate(name, args));
+      const reply = await f.client.callTool({ name, arguments: args });
+      assert.notEqual(reply.isError, true);
+      const result = reply.structuredContent as Record<string, unknown>;
+      assert.equal(result.action, action);
+      assert.equal(result.acknowledged, false);
+      assert.deepEqual(sockets.at(-1)?.sent, [sent]);
+    }
+    assert.equal(sockets.length, 3);
+  } finally { await f.close(); }
+});
+
 test("consolidated browser gestures preserve key constraints, bounded axes and exact MCP dispatch", async () => {
   class CapturedBrowser extends BrowserBackend {
     calls: { method: string; args: unknown }[] = [];
@@ -187,6 +227,12 @@ test("consolidated browser gestures preserve key constraints, bounded axes and e
       assert.equal(f.validate("browser.keypress", { ...base, key }), true, key);
       assert.equal(browserActionInputs.keypress.safeParse({ ...base, key }).success, true, key);
     }
+    for (const [gesture, action] of [[undefined, "click"], ["left", "click"], ["right", "rightClick"], ["double", "doubleClick"]]) {
+      const args = { ...base, ...(gesture ? { gesture } : {}) };
+      assert.ok(f.validate("browser.click", args));
+      assert.notEqual((await f.client.callTool({ name: "browser.click", arguments: args })).isError, true);
+      assert.deepEqual(browser.calls.at(-1), { method: "action", args: { ...base, action } });
+    }
     const valid = [
       ["browser.keypress", { ...base, key: "A", modifiers: ["Control"] }, "keypress"],
       ["browser.keypress", { ...base, key: "Enter", modifiers: ["Control", "Shift"] }, "keypress"],
@@ -200,6 +246,8 @@ test("consolidated browser gestures preserve key constraints, bounded axes and e
       assert.deepEqual(browser.calls.at(-1), { method: "action", args: { ...args, action } });
     }
     const invalid = [
+      ["browser.click", { ...base, gesture: "middle" }], ["browser.click", { ...base, action: "rightClick" }],
+      ["browser.click", { ...base, gesture: "double", authorized: false }], ["browser.hover", { ...base, gesture: "left" }],
       ["browser.keypress", { ...base, key: "A" }], ["browser.keypress", { ...base, key: "Home", modifiers: ["Control"] }],
       ["browser.keypress", { ...base, key: "A", modifiers: [] }], ["browser.keypress", { ...base, key: "A", modifiers: ["Control", "Control"] }],
       ["browser.scroll", { ...base, deltaX: 10001, deltaY: 0 }], ["browser.scroll", { ...base, deltaX: 0.5, deltaY: 0 }],
@@ -209,7 +257,7 @@ test("consolidated browser gestures preserve key constraints, bounded axes and e
       assert.equal(browserActionInputs[name.split(".")[1]].safeParse(args).success, false, name);
       assert.equal((await f.client.callTool({ name, arguments: args })).isError, true, name);
     }
-    assert.equal(browser.calls.length, valid.length);
+    assert.equal(browser.calls.length, valid.length + 4);
     const step = { action: "keypress", target: { role: "textbox", name: "Editor" }, key: "A", modifiers: ["Control"], expected: { type: "text", value: "Selected" } };
     assert.equal(browserInputs.workflow.safeParse({ leaseId: "lease", authorized: true, steps: [step] }).success, true);
     assert.equal(f.validate("browser.workflow", { leaseId: "lease", authorized: true, steps: [step] }), true);
@@ -217,7 +265,7 @@ test("consolidated browser gestures preserve key constraints, bounded axes and e
     assert.equal(browserInputs.workflow.safeParse({ leaseId: "lease", authorized: true, steps: [invalidStep] }).success, false);
     assert.equal(f.validate("browser.workflow", { leaseId: "lease", authorized: true, steps: [invalidStep] }), false);
     const { tools } = await f.client.listTools();
-    assert.equal(tools.length, 99, "74 core tools and 25 optional browser tools");
-    assert.equal(tools.some(tool => ["browser.key_combo", "browser.scroll_xy"].includes(tool.name)), false);
+    assert.equal(tools.length, 95, "72 core tools and 23 optional browser tools");
+    assert.equal(tools.some(tool => ["browser.key_combo", "browser.scroll_xy", "browser.double_click", "browser.right_click", "terminal.interrupt", "terminal.sendCtrlD"].includes(tool.name)), false);
   } finally { await f.close(); }
 });

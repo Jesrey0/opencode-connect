@@ -133,7 +133,8 @@ Names below are the native MCP names; ChatGPT may project punctuation differentl
 | `browser.close` | No arguments; explicitly stop only verified connector-managed Linux Chrome. Reports `alreadyClosed` and `reachable:false`; refuses unrelated instances. |
 | `browser.attach` | Exact `targetId`, `controlMode:observe|control`, optional `browser`; Windows requires its approved `connectionId`, Linux uses no connection handle. Returns opaque `leaseId`, generation and target summary. |
 | `browser.snapshot` | `leaseId`, optional `maxNodes` (1–300, default 100), `frameId`, container `scopeRef`, name/role substring `filter`; compact AX roles, names, states, references, document generation, frame summaries, truncation and observation errors. |
-| `browser.click`, `browser.right_click`, `browser.double_click`, `browser.hover` | `leaseId`, `elementRef`, `authorized:true`; native Chrome mouse input on the observed element. |
+| `browser.click` | Supply `leaseId`, `elementRef` and `authorized:true`. The optional `gesture` is `left` (default), `right` or `double` (two left clicks). |
+| `browser.hover` | Supply the same lease, reference and authorization to move the pointer without pressing a button. |
 | `browser.drag` | Drag between observed `sourceRef` and `targetRef` using Chrome mouse events. |
 | `browser.type_text`, `browser.keypress` | Focus observed field and send Unicode text, a single key or a shortcut with optional modifiers via Chrome input. |
 | `browser.scroll` | Scroll a selected element instantly using bounded `deltaY` and optional `deltaX` (default zero). This does not produce a trusted mouse-wheel event. |
@@ -162,7 +163,7 @@ Model-visible tools use distinct, explicitly described operations. The action
 union is the **internal** backend contract, not a generic MCP executor or a
 compatibility route.
 
-Native input support: `click`, `right_click`, `double_click`, `hover` and
+All three click gestures, `hover` and
 `drag` use Chrome's CDP mouse events instead of JavaScript `element.click()`.
 `keypress` and `type_text` use CDP keyboard/text events. Plain `keypress`
 supports Enter, Tab, Escape, Backspace, Delete, arrows, Home, End and Space.

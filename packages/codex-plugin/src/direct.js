@@ -468,10 +468,14 @@ export function createCodexSessions({ open, connect = openCodexConnection, timeo
         record.title = info.title
         await load(conn, record, signal)
       }, p => { if (record) collect(record, p) })
-      const assistants = record.messages.filter(m => m.role === "assistant")
-      record.output = assistants.at(-1)?.text ?? ""
-      record.outputTruncated = assistants.at(-1)?.truncated ?? false
-      record.assistantMessageId = assistants.at(-1)?.id ?? null
+      // A trailing user message means this turn has no recorded reply.
+      // Searching further back would pair an old answer with the new status.
+      const last = record.messages.at(-1)
+      if (last?.role === "assistant") {
+        record.output = last.text
+        record.outputTruncated = last.truncated
+        record.assistantMessageId = last.id
+      }
       // Read the outcome after the ACP metadata connection is released: the
       // native read is a separate bounded transport and must not extend it.
       applyTurnEvidence(record, (await recoverOutcomes([record.sessionId], undefined,

@@ -1,4 +1,27 @@
-# Catalog migration to 0.17.0
+# Catalog migration
+
+## 0.17 to 0.18
+
+Four actions now use parameters on existing tools. Update saved workflows
+before refreshing the client. Existing left clicks and literal text input work
+without changes. The retired names have no fallback aliases.
+
+| Earlier call | Current call | Fields to keep |
+| --- | --- | --- |
+| `browser.right_click` | `browser.click` with `gesture: "right"` | Lease, observed element, authorization and any expected condition |
+| `browser.double_click` | `browser.click` with `gesture: "double"` | Same as above |
+| `terminal.interrupt` | `terminal.input` with `key: "Ctrl+C"` | Terminal kind, cwd, ID and optional takeover |
+| `terminal.sendCtrlD` | `terminal.input` with `key: "Ctrl+D"` | Same as above |
+
+Specify exactly one of `text` or `key`. Text such as `"Ctrl+C"` is sent literally.
+Control keys keep the `interrupt` and `ctrlD` response actions. They do not
+stop or delete a worker. Keep using `opencode.interrupt` for workers.
+
+Confirm that discovery shows `gesture` and `key` before sending these new fields.
+If an earlier action may already have run, reconcile its effects before using
+the replacement. The migration leaves read continuations unchanged.
+
+## 0.16 to 0.17
 
 Version 0.17.0 changes the public MCP catalog. Update tool names, shell/terminal
 routing, read-result access and saved continuation identities together. Legacy
@@ -121,7 +144,7 @@ pricing, input modalities and variant IDs. Request `view: "full"` for native
 specifications. Membership and native availability are not filtered or inferred
 from pricing.
 
-Browser operation names, authority and native semantics are unchanged.
+In 0.17, browser operation names, authority and native semantics stayed the same.
 `browser.workflow` discovery shares repeated target/postcondition/timeout
 constraints while keeping action-specific fields visible and strict branch
 constraints intact. Every workflow step still requires its exact target and

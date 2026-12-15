@@ -678,7 +678,7 @@ test("real Chrome browser acceptance and recovery", { skip: process.env.OPENCODE
       assert.equal(listResponse.status, 200, JSON.stringify(listed));
       const exposed = listed.result.tools as any[];
       assert.ok(!exposed.some(tool => tool.name === "browser.action"), "No generic action executor is exposed");
-      for (const name of ["browser.hover", "browser.click", "browser.double_click", "browser.right_click", "browser.drag", "browser.type_text", "browser.scroll", "browser.navigate", "browser.fill", "browser.upload"]) {
+      for (const name of ["browser.hover", "browser.click", "browser.drag", "browser.type_text", "browser.scroll", "browser.navigate", "browser.fill", "browser.upload"]) {
         const tool = exposed.find(item => item.name === name);
         assert.ok(tool, "Missing MCP tool: "+name);
         for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"]) assert.equal(typeof tool.annotations[hint], "boolean", name+" "+hint);
@@ -690,7 +690,7 @@ test("real Chrome browser acceptance and recovery", { skip: process.env.OPENCODE
       assert.equal(exposed.find(item => item.name === "browser.snapshot").annotations.readOnlyHint, true);
       assert.equal(exposed.find(item => item.name === "browser.snapshot").annotations.idempotentHint, false, "A fresh snapshot invalidates prior element refs");
       assert.equal(exposed.find(item => item.name === "browser.close").annotations.destructiveHint, true);
-      assert.equal(exposed.filter(item => item.name.startsWith("browser.")).length, 25, "Browser catalog includes managed Linux close and consolidated keyboard/scroll actions");
+      assert.equal(exposed.filter(item => item.name.startsWith("browser.")).length, 23, "Browser catalog includes managed Linux close and consolidated keyboard/scroll actions");
       assert.equal(exposed.find(item => item.name === "browser.snapshot").inputSchema.properties.scopeRef.type, "string");
       const workflowSchema = exposed.find(item => item.name === "browser.workflow").inputSchema;
       assert.deepEqual(workflowSchema.properties.steps.items.properties.target.properties.within.required, ["role", "name"]);

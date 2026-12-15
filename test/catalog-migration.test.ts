@@ -34,9 +34,9 @@ test("HTTP discovery advertises resource namespaces, usable conditional inputs a
     const reply = await response.json() as any;
     assert.equal(response.status, 200, JSON.stringify(reply));
     const tools = reply.result.tools as any[];
-    assert.equal(tools.length, 99);
-    assert.equal(tools.filter(tool => tool.name.startsWith("browser.")).length, 25);
-    assert.equal(new Set(tools.map(tool => tool.name)).size, 99);
+    assert.equal(tools.length, 95);
+    assert.equal(tools.filter(tool => tool.name.startsWith("browser.")).length, 23);
+    assert.equal(new Set(tools.map(tool => tool.name)).size, 95);
     for (const name of [
       "status.readiness", "status.recovery", "host.list", "host.read", "host.find", "host.write",
       "host.vcs", "host.vcsStatus", "host.vcsBranch", "host.vcsDiff", "host.worktreeList", "host.worktreeCreate",
@@ -63,7 +63,7 @@ test("HTTP discovery advertises resource namespaces, usable conditional inputs a
     const inputBytes = tools.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool.inputSchema)), 0);
     const outputBytes = tools.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool.outputSchema)), 0);
     t.diagnostic(JSON.stringify({ tools: tools.length, bytes, inputBytes, outputBytes, baselineBytes: 363220 }));
-    assert.ok(bytes < 330000, "The complete catalog must materially improve on the 363,220-byte baseline: " + bytes);
+    assert.ok(bytes < 290000, "The complete catalog must materially improve on the 363,220-byte baseline: " + bytes);
     assert.equal(browser.snapshot().worker, "stopped");
   } finally { await handler.close(); browser.close(); }
 });

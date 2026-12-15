@@ -19,7 +19,7 @@ const baseSpecs: Record<Exclude<BrowserMethod, "action">, ToolSpec> = {
   close: { title: "Close managed Linux Chrome", description: "Explicitly stop only ownership-verified Linux Chrome launched in the dedicated systemd unit and profile. Refuses unrelated/Windows Chrome and uncertain ownership. Browser being closed is normal; does not disable the connector.", readOnly: false, destructive: true, openWorld: false },
   attach: { title: "Attach to a Chrome tab", description: "Acquire a lease for exactly one listed tab in observe or control mode. Windows requires the caller's approved connectionId from browser.connect and reuses that socket. A different caller cannot share this lease; release it when finished.", readOnly: false, destructive: false, openWorld: true },
   snapshot: { title: "Read Chrome page elements", description: "Read bounded page accessibility elements, optionally within a current container scopeRef. Each snapshot expires prior references. References reject changed role/name, named ancestors or document identity. Protected values are excluded.", readOnly: true, destructive: false, openWorld: true },
-  workflow: { title: "Run bounded browser steps", description: "Run up to 12 authorized find-act-verify steps within one deadline. Resolve exact role/name, optional frameId and unique named ancestor within; ambiguity stops. Require an observable postcondition for each step, including targeted element value/state. Reports confirmed completedSteps, zero-based failedStep, failing stepDispatched and errorLayer. Never replay completed or uncertain steps. Expires prior references.", readOnly: false, destructive: true, openWorld: true },
+  workflow: { title: "Run bounded browser steps", description: "Run up to 12 authorized steps under one deadline. Each requires a target (role, name, optional frameId and within) and expected condition, e.g. {type:\"text\",value:\"Saved\"}. Ambiguity stops the workflow. Inspect completedSteps, failedStep and stepDispatched before retrying. Never replay uncertain or completed steps. Expires prior references.", readOnly: false, destructive: true, openWorld: true },
   wait: { title: "Wait for page condition", description: "Observe a tab until text, URL, visibility, readiness, mediaReady, or an exact scoped element value/state is confirmed. Ambiguity fails; a normal timeout returns timed_out and preserves the lease. Value comparisons omit observed values from results. No actions are replayed.", readOnly: true, destructive: false, openWorld: true },
   media: { title: "Inspect page media", description: "Inspect bounded audio/video elements in the selected tab, including hidden players, readiness, duration and short-lived references. Metadata does not verify spoken content or audio quality.", readOnly: true, destructive: false, openWorld: true },
   media_download: { title: "Retrieve page media", description: "Retrieve an observed audio/video source through the page's normal CORS permissions into a private host artifact, with byte limit and SHA-256. Supports accessible HTTP(S)/blob media; no DRM, MediaSource or access-control bypass. Returns a host path for playback or further inspection.", readOnly: false, destructive: false, openWorld: true },
@@ -28,9 +28,7 @@ const baseSpecs: Record<Exclude<BrowserMethod, "action">, ToolSpec> = {
 };
 type ActionSpec = Omit<ToolSpec, "readOnly" | "openWorld"> & { toolName: string };
 const actionSpecs: Record<string, ActionSpec> = {
-  click: { toolName: "click", title: "Click page element", description: "Left-click an observed element using Chrome mouse input. May submit, publish, delete or otherwise change external data; inspect and obtain authorization for consequential effects.", destructive: true },
-  rightClick: { toolName: "right_click", title: "Right-click page element", description: "Open a page element's context menu using a native right mouse event. Page handlers may change external data.", destructive: true },
-  doubleClick: { toolName: "double_click", title: "Double-click page element", description: "Send two native left mouse clicks to an observed element. Double-click handlers may change external data.", destructive: true },
+  click: { toolName: "click", title: "Click page element", description: "Click an observed element. Set gesture to left (default), right for a context menu, or double for two left clicks. Confirm authorization for any external changes.", destructive: true },
   hover: { toolName: "hover", title: "Hover over page element", description: "Move the mouse to an observed visible element without pressing a button. Hover handlers can update UI state but this tool does not submit data.", destructive: false },
   drag: { toolName: "drag", title: "Drag between page elements", description: "Drag from one observed element to another with native mouse input. Can reorder, upload, move or otherwise change page data.", destructive: true },
   typeText: { toolName: "type_text", title: "Type text into page element", description: "Insert up to 64,000 Unicode characters at the current selection. Default fast uses Chrome insertText; inputMode sequential uses native per-character keyboard events (max 2,000 characters), with optional keyDelayMs 0–1,000. Sequential delays must fit timeoutMs. Checks identity/focus between keys, respects maxlength and verifies control text. Contenteditable and controls without an observable selection need an exact same-element expected value for text verification. Autosave may publish; never replay partial or uncertain input.", destructive: true },
@@ -84,6 +82,10 @@ export function registerBrowserTools(server: McpServer, backend: BrowserBackend,
   for (const [kind, spec] of Object.entries(actionSpecs)) {
     if (!browserActionInputs[kind]) throw new Error("Missing browser action schema: " + kind);
     register("browser." + spec.toolName, { ...spec, readOnly: false, openWorld: true }, browserActionInputs[kind], browserOutputs.action,
-      input => ({ method: "action", args: { ...(input as Record<string, unknown>), action: kind } }));
+      input => {
+        const { gesture, ...args } = input as Record<string, unknown>;
+        const action = gesture === "right" ? "rightClick" : gesture === "double" ? "doubleClick" : kind;
+        return { method: "action", args: { ...args, action } };
+      });
   }
 }

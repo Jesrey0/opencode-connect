@@ -556,6 +556,39 @@ test("every selectable native Codex mode is exposed with its native policy", asy
   await sessions.dispose()
 })
 
+for (const [task, answers, expected] of [
+  ["fail", [], "failed"],
+  ["no text", [], "completed"],
+  ["reply", ["draft", "new answer"], "completed"],
+]) {
+  test(`restart preserves the latest turn's answer and status independently (${task})`, async () => {
+    const outputs = ["old answer"]
+    const native = backend({ outputMessages: outputs })
+    const before = codexSessions(native)
+    let sessionId, observed
+    try {
+      sessionId = (await before.start({ cwd, task: "first", mode: "read-only" })).sessionId
+      assert.equal((await before.wait({ sessionId })).output, "old answer")
+      outputs.splice(0, outputs.length, ...answers)
+      await before.start({ sessionId, task })
+      observed = await before.wait({ sessionId })
+      assert.equal(observed.outcome, expected)
+      assert.equal(observed.output, answers.at(-1) ?? "")
+    } finally { await before.dispose() }
+    const after = codexSessions({ ...native, readTurnOutcomes: turnReader({ [sessionId]: expected }) })
+    try {
+      const result = await after.wait({ sessionId })
+      assert.equal(result.outcomeBasis, "nativeTurnHistory")
+      assert.equal(result.outcome, expected)
+      assert.equal(result.output, observed.output)
+      assert.equal(result.assistantMessageId, observed.assistantMessageId)
+      assert.equal(result.outputTruncated, false)
+      assert.equal((await after.messages({ sessionId })).messages[1].text, "old answer")
+      assert.equal((await after.inspect({ sessionId })).output, observed.output)
+    } finally { await after.dispose() }
+  })
+}
+
 test("restart recovers history and, from native turn status, how the turn ended", async () => {
   const native = backend(), before = codexSessions(native)
   const admitted = await before.start({ cwd, task: "persisted", mode: "read-only" })

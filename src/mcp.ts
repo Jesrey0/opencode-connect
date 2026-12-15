@@ -48,7 +48,7 @@ export const worktreeSchema = exposedUnion("action", [
   z.object({ action: z.literal("remove").describe("Remove an inventoried project worktree; force is an explicit native removal choice."), cwd: z.string().min(1), projectId: z.string().min(1).optional(), directory: z.string().min(1), force: z.boolean() }).strict(),
   z.object({ action: z.literal("refresh").describe("Refresh native project worktree inventory."), cwd: z.string().min(1), projectId: z.string().min(1).optional() }).strict(),
 ]);
-const handleShape = { kind: z.enum(["shell", "pty", "persistentPty"]), cwd: z.string().min(1), id: z.string().min(1) };
+const handleShape = { cwd: z.string().min(1), id: z.string().min(1) };
 const ptyHandleShape = { ...handleShape, kind: z.enum(["pty", "persistentPty"]) };
 const commandShape = { cwd: z.string().min(1), command: z.string().min(1).max(65536), title: z.string().max(2000).optional() };
 export const commandStartSchema = exposedUnion("kind", [
@@ -63,13 +63,13 @@ export const commandRunSchema = z.object({
   waitMs: z.number().int().min(0).max(20000).optional().describe("Observation budget after admission: 0..20,000 ms; defaults to 10,000. Expiry leaves the native process running.").meta({ default: 10000 }),
   limit: z.number().int().min(1).max(65536).optional().describe("Maximum source-output bytes: 1..65,536; defaults to 12,000. JSON bounds may return an earlier read continuation.").meta({ default: 12000 }),
 }).strict();
-export const commandControlSchema = exposedUnion("action", [
-  z.object({ ...handleShape, action: z.literal("remove").describe("Terminate and forget this native handle.") }),
-  z.object({ ...ptyHandleShape, action: z.literal("resize").describe("Resize a PTY; dimensions are required."), rows: z.number().int().min(1).max(1000), cols: z.number().int().min(1).max(1000) }),
-  z.object({ ...ptyHandleShape, action: z.literal("input").describe("Send PTY input without durable acknowledgement; do not retry uncertain input."), text: z.string().max(16384), takeover: z.boolean().optional() }),
-  z.object({ ...ptyHandleShape, action: z.literal("interrupt").describe("Send Ctrl-C to a PTY."), takeover: z.boolean().optional() }),
-  z.object({ ...ptyHandleShape, action: z.literal("ctrlD").describe("Send Ctrl-D as a terminal character; it is not pipe EOF."), takeover: z.boolean().optional() }),
-]);
+const terminalInput = z.object({
+  ...ptyHandleShape,
+  text: z.string().max(16384).optional().describe("Literal input, up to 16 KiB in UTF-8. Omit when sending a key."),
+  key: z.enum(["Ctrl+C", "Ctrl+D"]).optional().describe("Send a control character instead of literal text."),
+  takeover: z.boolean().optional(),
+}).strict().refine(({ text, key }) => (text === undefined) !== (key === undefined), "Provide exactly one of text or key")
+  .meta({ oneOf: [{ required: ["text"] }, { required: ["key"] }] });
 export const querySchema = exposedUnion("type", [
   z.object({ runtime: runtimeSchema, type: z.literal("sessionDiff"), sessionId: z.string().min(1), from: z.string().min(1).optional(), to: z.string().min(1).optional(), context: z.number().int().min(0).max(1000).optional(), file: z.string().min(1).optional(), ...pageShape, ...textShape }).strict(),
   z.object({ runtime: runtimeSchema, type: z.literal("inbox"), sessionId: z.string().min(1), inboxId: z.string().min(1).optional(), ...pageShape, ...textShape }).strict(),
@@ -174,7 +174,7 @@ export function createServer(backend = new OpenCodeBackend(), host = new HostBac
     // Bounds recursive validation work independently of serialized string size.
     // Full permission/attachment sets and 12-step browser workflows fit this budget.
     maxToolInputElements: 4096,
-      instructions: "PlatformPlane is ChatGPT; HostPlane is MCP/Linux; WorkerPlane is hosted native contexts. OpenCode controls workers, including its Codex plugin; retain runtime/session/prompt IDs. Use purpose-specific tools: file/git for resources, command.run for shells, terminal for PTYs, browser for Chrome. Reads return direct typed results; follow nextCall. Preserve canonical cwd and native handles. Reconcile uncertain mutations without replay. opencode.runtime reports API capabilities; termination is not success.",
+    instructions: "Use purpose-specific tools. Choose file or git for project data, command.run for shells, terminal for PTYs and browser for Chrome. Reads return direct typed results. Follow nextCall with the original handle and cwd. OpenCode controls workers, including Codex. Keep runtime and sessionId together, plus messageId for OpenCode. Reconcile uncertain mutations before retrying. Verify results after execution stops.",
   });
   if (events) {
     const authenticated = async (extra: ServerContext) => {
@@ -237,29 +237,29 @@ export function createServer(backend = new OpenCodeBackend(), host = new HostBac
     }), ...(opencode.ready ? {} : { isError: true }) };
   });
   registerTool("opencode.recovery", {
-    title: "Recover Worker Status",
-    description: "Read active/recent native worker inventory and result evidence for the selected runtime. Execution termination does not prove assistant success.",
+    title: "Find Recent Workers",
+    description: "Find active and recent OpenCode workers (default), or locally supervised Codex workers with runtime=codex. For persisted Codex history use opencode.sessions. Inspect the result before accepting work.",
     inputSchema: z.object({ runtime: runtimeSchema }).strict(), outputSchema: outputSchemas.recovery,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   }, async ({ runtime }) => structuredResult({ ...await backend.status(runtime), ...(events ? { events: events.snapshot() } : {}) }));
 
   const hostTools = [
-    ["file.list", "list", "List directory entries beneath canonical cwd. Continue with the returned fingerprint-bound nextCall.", true],
-    ["file.read", "read", "Read bounded file bytes beneath canonical cwd. Offset continuation requires its fingerprint; image mode returns one signature-checked image.", true],
-    ["file.find", "find", "Search native filenames only (not file contents); results cap at 50.", true],
-    ["git.repository", "vcs", "Read native VCS repository information and base branch.", true],
-    ["git.status", "vcsStatus", "Read paginated native VCS status; continue with nextCall.", true],
-    ["git.branches", "vcsBranch", "List native branch names, optionally filtered; continue with nextCall.", true],
-    ["git.diff", "vcsDiff", "Read native VCS diff metadata or one file patch; continue with nextCall.", true],
-    ["command.list", "commands", "List native running shell handles in canonical cwd. Exited shell IDs must be saved by the caller; continue with nextCall.", true],
-    ["terminal.list", "commands", "List ordinary PTYs in canonical cwd and persistent PTYs only for an explicit sessionId. Follow nextCall; omitted sessionId does not list all persistent terminals.", true],
-    ["terminal.screen", "terminalScreen", "Read a rendered screen owned by the session; this is not byte replay or proof of process success.", true],
-    ["terminal.snapshot", "terminalSnapshot", "Read a rendered persistent-PTY snapshot by canonical handle; checkpoint bytes are excluded.", true],
+    ["file.list", "list", "List Directory", "List directory entries beneath canonical cwd. Continue with the returned fingerprint-bound nextCall."],
+    ["file.read", "read", "Read File", "Read bounded file bytes beneath canonical cwd. Offset continuation requires its fingerprint; image mode returns one signature-checked image."],
+    ["file.find", "find", "Find Files by Name", "Search native filenames only (not file contents); results cap at 50."],
+    ["git.repository", "vcs", "Inspect Repository", "Read the repository provider, current branch and base branch."],
+    ["git.status", "vcsStatus", "Show Git Status", "Read paginated native VCS status; continue with nextCall."],
+    ["git.branches", "vcsBranch", "List Branches", "List native branch names, optionally filtered; continue with nextCall."],
+    ["git.diff", "vcsDiff", "Read Git Diff", "Read native VCS diff metadata or one file patch; continue with nextCall."],
+    ["command.list", "commands", "List Running Commands", "List native running shell handles in canonical cwd. Exited shell IDs must be saved by the caller; continue with nextCall."],
+    ["terminal.list", "commands", "List Terminals", "List ordinary PTYs in canonical cwd and persistent PTYs only for an explicit sessionId. Follow nextCall; omitted sessionId does not list all persistent terminals."],
+    ["terminal.screen", "terminalScreen", "Read Session Screen", "Read a rendered screen owned by the session; this is not byte replay or proof of process success."],
+    ["terminal.snapshot", "terminalSnapshot", "Read Terminal Snapshot", "Read a rendered persistent-PTY snapshot by canonical handle; checkpoint bytes are excluded."],
   ] as const;
-  for (const [name, type, description] of hostTools) {
+  for (const [name, type, title, description] of hostTools) {
     const variant = variantsOf(hostInspectSchema).find((schema) => (schema.shape as any).type.value === type)!;
     registerTool(name, {
-      title: `Host ${type} inspection`, description,
+      title, description,
       inputSchema: name === "command.list" ? variant.omit({ type: true, sessionId: true } as never) : variant.omit({ type: true } as never), outputSchema: outputVariant(outputSchemas.hostInspect, "type", type).extend({ nextCall: continuationSchema(name) }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
     }, async (input) => {
@@ -269,25 +269,25 @@ export function createServer(backend = new OpenCodeBackend(), host = new HostBac
     });
   }
   registerTool("file.write", {
-    title: "Write Native OpenCode Host File",
+    title: "Write File",
     description: "Write a native file with explicit overwrite, fingerprint and persisted readback. Preflight is not atomic CAS; never retry uncertain writes automatically.",
     inputSchema: hostWriteSchema,
     outputSchema: outputSchemas.hostWrite,
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: false },
   }, async (input) => structuredResult(await host.write(input)));
-  for (const [name, action, description, readOnly, destructive] of [
-    ["git.worktrees", "list", "List project worktrees; continue with the returned fingerprint-bound nextCall.", true, false],
-    ["git.createWorktree", "create", "Create a native worktree at an explicit absolute destination. Read back the created inventory; do not retry uncertain mutations.", false, true],
-    ["git.removeWorktree", "remove", "Remove an inventoried project worktree with an explicit force decision. This is destructive; never retry uncertain removal.", false, true],
-    ["git.refreshWorktrees", "refresh", "Refresh native project worktree inventory. This updates cached inventory but does not create or remove worktrees.", false, false],
+  for (const [name, action, title, description, readOnly, destructive] of [
+    ["git.worktrees", "list", "List Worktrees", "List project worktrees; continue with the returned fingerprint-bound nextCall.", true, false],
+    ["git.createWorktree", "create", "Create Worktree", "Create a native worktree at an explicit absolute destination. Read back the created inventory; do not retry uncertain mutations.", false, true],
+    ["git.removeWorktree", "remove", "Remove Worktree", "Remove an inventoried project worktree with an explicit force decision. This is destructive; never retry uncertain removal.", false, true],
+    ["git.refreshWorktrees", "refresh", "Refresh Worktrees", "Refresh native project worktree inventory. This updates cached inventory but does not create or remove worktrees.", false, false],
   ] as const) {
     const variant = variantsOf(worktreeSchema).find((schema) => (schema.shape as any).action.value === action)!;
-    registerTool(name, { title: `Native worktree ${action}`, description, inputSchema: variant.omit({ action: true } as never), outputSchema: action === "list" ? outputSchemas.worktreeList.extend({ nextCall: continuationSchema(name) }) : outputVariant(outputSchemas.hostWorktree, "action", action),
+    registerTool(name, { title, description, inputSchema: variant.omit({ action: true } as never), outputSchema: action === "list" ? outputSchemas.worktreeList.extend({ nextCall: continuationSchema(name) }) : outputVariant(outputSchemas.hostWorktree, "action", action),
       annotations: { readOnlyHint: readOnly, destructiveHint: destructive, openWorldHint: false, idempotentHint: readOnly || action === "refresh" },
     }, async (input) => structuredResult(await host.worktree({ ...input, action } as any)));
   }
   registerTool("command.run", {
-    title: "Run Native Shell and Observe",
+    title: "Run Shell Command",
     description: "Run one native shell command and return bounded foreground output. waitMs bounds observation after admission; timeoutMs independently limits the process. Follow command.read nextCall for running or undrained output. Cancellation stops observation, not execution. Never replay uncertain admission.",
     inputSchema: commandRunSchema, outputSchema: outputSchemas.commandRun,
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: false },
@@ -328,27 +328,30 @@ export function createServer(backend = new OpenCodeBackend(), host = new HostBac
   }, async input => structuredResult(await host.read({ ...input, kind: "persistentPty" })));
   registerTool("command.remove", {
     title: "Remove Shell Command", description: "Terminate and forget one native shell handle. Reconcile uncertain removal; never retry automatically.",
-    inputSchema: z.object({ cwd: handleShape.cwd, id: handleShape.id }).strict(),
-    outputSchema: outputVariant(outputSchemas.commandControl, "removed", true).extend({ kind: z.literal("shell") }),
+    inputSchema: z.object(handleShape).strict(),
+    outputSchema: outputSchemas.removed.extend({ kind: z.literal("shell") }),
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: false },
   }, async input => structuredResult(await host.control({ ...input, kind: "shell", action: "remove" })));
-  for (const [name, action, description] of [
-    ["terminal.remove", "remove", "Terminate and forget one ordinary or persistent PTY. Removal is destructive; reconcile uncertainty before another mutation."],
-    ["terminal.resize", "resize", "Set PTY dimensions. Repeating the same dimensions is safe."],
-    ["terminal.input", "input", "Send PTY input without durable acknowledgement; do not retry uncertain input."],
-    ["terminal.interrupt", "interrupt", "Send Ctrl-C to a PTY without durable acknowledgement."],
-    ["terminal.sendCtrlD", "ctrlD", "Send the Ctrl-D terminal character. This is not pipe EOF and has no durable acknowledgement."],
-  ] as const) {
-    const variant = variantsOf(commandControlSchema).find(schema => schema.shape.action.value === action)!;
-    const output = action === "remove" ? outputVariant(outputSchemas.commandControl, "removed", true)
-      : action === "resize" ? outputVariant(outputSchemas.commandControl, "resized", true)
-      : outputVariant(outputSchemas.commandControl, "action", action);
-    registerTool(name, { title: `Terminal ${action}`, description,
-      inputSchema: variant.omit({ action: true }).extend({ kind: z.enum(["pty", "persistentPty"]) }),
-      outputSchema: output.extend({ kind: z.enum(["pty", "persistentPty"]) }),
-      annotations: { readOnlyHint: false, destructiveHint: action !== "resize", openWorldHint: action !== "resize", idempotentHint: action === "resize" },
-    }, async input => structuredResult(await host.control({ ...input, action } as any)));
-  }
+  registerTool("terminal.remove", {
+    title: "Remove Terminal", description: "Terminate and forget a PTY. Check its state before retrying uncertain removal.",
+    inputSchema: z.object(ptyHandleShape).strict(),
+    outputSchema: outputSchemas.removed.extend({ kind: ptyHandleShape.kind }),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: false },
+  }, async input => structuredResult(await host.control({ ...input, action: "remove" })));
+  registerTool("terminal.resize", {
+    title: "Resize Terminal", description: "Set PTY dimensions in rows and columns.",
+    inputSchema: z.object({ ...ptyHandleShape, rows: z.number().int().min(1).max(1000), cols: z.number().int().min(1).max(1000) }).strict(),
+    outputSchema: outputSchemas.resized,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  }, async input => structuredResult(await host.control({ ...input, action: "resize" })));
+  registerTool("terminal.input", {
+    title: "Send Terminal Input",
+    description: "Send literal text or one control key to a PTY. Ctrl+D sends a character. Delivery is unacknowledged, so never retry uncertain input automatically.",
+    inputSchema: terminalInput, outputSchema: outputSchemas.terminalInput,
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: false },
+  }, async ({ text, key, ...handle }) => structuredResult(await host.control(text !== undefined
+    ? { ...handle, action: "input", text }
+    : { ...handle, action: key === "Ctrl+C" ? "interrupt" : "ctrlD" })));
 
   const startAnnotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: false } as const;
   const taskShape = { task: z.string().min(1).max(65536).describe("Self-contained objective or next delta for the workstream.") };
@@ -371,14 +374,14 @@ export function createServer(backend = new OpenCodeBackend(), host = new HostBac
     .meta({ if: { properties: { runtime: { const: "codex" } }, required: ["runtime"] }, then: { not: { anyOf: [{ required: ["model"] }, { required: ["agent"] }] } }, else: { not: { required: ["mode"] } } });
   const forkSchema = z.object({ runtime: z.literal("opencode").optional(), ...taskShape, forkFromSessionId: z.string().min(1), beforeMessageId: z.string().min(1).optional(), ...modelShape, ...agentShape, ...attachmentShape }).strict();
   for (const [name, title, description, inputSchema] of [
-    ["opencode.create", "Create Native Worker", "Create a fresh OpenCode or Codex worker and submit its first task. Retain runtime, sessionId and the returned prompt identity. OpenCode accepts model/agent; Codex accepts native mode. Reconcile uncertain admission.", createSchema],
-    ["opencode.continue", "Continue Native Worker", "Submit a task to one idle native session. Cwd, permissions and variant are inherited; model/agent overrides must match persisted selection. Codex may require mode after restart.", continueSchema],
+    ["opencode.create", "Start Worker", "Start a new OpenCode or Codex worker for a task. Keep runtime, sessionId and the OpenCode messageId. OpenCode accepts model and agent. Codex accepts mode. If the response is lost, check for the session before resubmitting.", createSchema],
+    ["opencode.continue", "Continue Worker", "Submit a task to one idle native session. Cwd, permissions and variant are inherited; model/agent overrides must match persisted selection. Codex may require mode after restart.", continueSchema],
     ["opencode.fork", "Fork OpenCode Work", "Fork an OpenCode session at an optional canonical message boundary, then submit the task. Runtime is OpenCode only; cwd and configuration inherit from the source.", forkSchema],
   ] as const) registerTool(name, { title, description, inputSchema, outputSchema: outputSchemas.start, annotations: startAnnotations }, async (input: any) => structuredResult(await backend.start(input)));
 
   registerTool("opencode.wait", {
-    title: "Wait for Native Worker",
-    description: "Synchronize one OpenCode canonical user prompt or the current Codex session turn until execution ends, input is required or timeout. Codex cannot recover execution termination after adapter restart. Terminal execution does not imply assistant success; inspect outcome evidence. Do not poll repeatedly.",
+    title: "Wait for Worker",
+    description: "Wait for one OpenCode prompt or the current Codex turn until it ends, needs input or times out. After a restart, Codex can verify the latest outcome from native turn history. Missing evidence returns unknown. Check the result before claiming success.",
     inputSchema: z.object({
       sessionId: z.string().min(1),
       runtime: runtimeSchema,
@@ -402,90 +405,84 @@ export function createServer(backend = new OpenCodeBackend(), host = new HostBac
     .refine(input => input.runtime !== "codex" || input.messageId === undefined, { message: "Codex exact-prompt inspection is unsupported", path: ["messageId"] })
     .meta({ if: { properties: { runtime: { const: "codex" } }, required: ["runtime"] }, then: { not: { required: ["messageId"] } } });
   registerTool("opencode.activity", {
-    title: "Inspect OpenCode Activity", description: "Read current native activity and pending actions, optionally scoped to a canonical OpenCode prompt. Codex observes the current session turn and does not support exact-prompt selection.",
+    title: "Inspect Worker Activity", description: "Check what a worker is doing and whether it needs input. Pass messageId to inspect a specific OpenCode prompt. Codex shows the current turn only.",
     inputSchema: inspectActivitySchema, outputSchema: outputSchemas.inspectActivity,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   }, async input => structuredResult(await backend.inspect({ ...input, detail: "semantic" })));
   registerTool("opencode.result", {
-    title: "Inspect OpenCode Result", description: "Select the result for a canonical OpenCode prompt, or observe the current Codex turn. Complete selection before interpreting outcome; continue with returned read-only nextCall.",
+    title: "Read Worker Result", description: "Read the answer and outcome for an OpenCode prompt or the current Codex turn. Follow nextCall for incomplete selection and textNextCall for more text. A completed turn can have no answer.",
     inputSchema: inspectResultSchema, outputSchema: outputSchemas.inspectResult,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   }, async input => structuredResult(await backend.inspect({ ...input, detail: "result" })));
 
   const queryTools = [
-    ["opencode.sessionDiff", "sessionDiff", "Read a session's native file diff, optionally paged or narrowed to one file patch."],
-    ["opencode.inbox", "inbox", "Read pending session inbox entries, or the bounded text of one exact inbox entry."],
-    ["opencode.skill", "skill", "Read one canonical skill and its bounded content; cwd selects project context."],
-    ["opencode.toolCalls", "tools", "List executed tool-call evidence from one canonical assistant message. This does not discover the tools available to a worker."],
-    ["opencode.toolCall", "tool", "Read one exact native tool call's input, error summary, or selected content part."],
-    ["opencode.models", "models", "List the native model catalog; compact view omits full specifications."],
-    ["opencode.agents", "agents", "List the effective native agent catalog. Defaults to compact view and excludes hidden entries."],
-    ["opencode.agent", "agent", "Read one canonical agent's description, system instructions, or raw permissions."],
-    ["opencode.messages", "messages", "List native session messages with previews and native cursor or fingerprint pagination."],
-    ["opencode.message", "message", "Read one exact native message or recover its full text/compaction field by fingerprinted pages."],
-    ["opencode.permissions", "permissions", "Read ordered session permission rules or native pending requests. Codex supports pending only."],
-    ["opencode.savedApprovals", "savedApprovals", "List project saved permission approvals for the target session."],
-    ["opencode.runtime", "runtime", "Inspect connector API capabilities and runtime context for cwd. OpenCode includes paged plugin/MCP/command inventory; Codex reads plugin RPC capability and loaded identity evidence. This is not the effective agent-tool catalog or an OS-isolation attestation."],
-    ["opencode.skills", "skills", "List canonical native skills, optionally in project context."],
-    ["opencode.providers", "providers", "List native provider identities and activation state for optional cwd context."],
-    ["opencode.usage", "usage", "Read OpenCode cumulative session token activity. Codex quota windows and reset times are read separately with opencode.codexQuota."],
-    ["opencode.sessions", "sessions", "List native sessions with native cursor pagination and optional cwd/search filters. Codex supports its narrower cursor inventory."],
-    ["opencode.session", "session", "Read one exact native session's canonical projected state."],
+    ["opencode.sessionDiff", "sessionDiff", "Read Session Diff", "Read a session's native file diff, optionally paged or narrowed to one file patch."],
+    ["opencode.inbox", "inbox", "List Session Inbox", "Read pending session inbox entries, or the bounded text of one exact inbox entry."],
+    ["opencode.skill", "skill", "Read Skill", "Read one canonical skill and its bounded content; cwd selects project context."],
+    ["opencode.toolCalls", "tools", "List Tool Calls", "List executed tool-call evidence from one canonical assistant message. This does not discover the tools available to a worker."],
+    ["opencode.toolCall", "tool", "Read Tool Call", "Read one exact native tool call's input, error summary, or selected content part."],
+    ["opencode.models", "models", "List Models", "List the native model catalog; compact view omits full specifications."],
+    ["opencode.agents", "agents", "List Agents", "List available OpenCode agents. The default compact view excludes hidden agents."],
+    ["opencode.agent", "agent", "Read Agent", "Read one canonical agent's description, system instructions, or raw permissions."],
+    ["opencode.messages", "messages", "List Messages", "List native session messages with previews and native cursor or fingerprint pagination."],
+    ["opencode.message", "message", "Read Message", "Read one exact native message or recover its full text/compaction field by fingerprinted pages."],
+    ["opencode.permissions", "permissions", "Read Permissions", "Read ordered session permission rules or native pending requests. Codex supports pending only."],
+    ["opencode.savedApprovals", "savedApprovals", "List Saved Approvals", "List project saved permission approvals for the target session."],
+    ["opencode.runtime", "runtime", "Inspect Runtime", "Inspect connector API capabilities and runtime context for cwd. OpenCode includes paged plugin/MCP/command inventory; Codex reads plugin RPC capability and loaded identity evidence. This is not the effective agent-tool catalog or an OS-isolation attestation."],
+    ["opencode.skills", "skills", "List Skills", "List canonical native skills, optionally in project context."],
+    ["opencode.providers", "providers", "List Providers", "List native provider identities and activation state for optional cwd context."],
+    ["opencode.usage", "usage", "Read Usage", "Read OpenCode cumulative session token activity. Codex quota windows and reset times are read separately with opencode.codexQuota."],
+    ["opencode.sessions", "sessions", "List Sessions", "Find stored sessions, including Codex sessions after a restart. Codex accepts cwd and cursor. Search and custom page sizes are OpenCode only."],
+    ["opencode.session", "session", "Read Session", "Read one session by runtime and sessionId, including its current state and settings."],
   ] as const;
-  const queryTitles = {
-    sessionDiff: "Read Session Diff", inbox: "List Session Inbox", skill: "Read Skill", tools: "List Tool Calls", tool: "Read Tool Call",
-    models: "List Models", agents: "List Agents", agent: "Read Agent", messages: "List Messages", message: "Read Message",
-    permissions: "Read Permissions", savedApprovals: "List Saved Approvals", runtime: "Inspect Runtime", skills: "List Skills",
-    providers: "List Providers", usage: "Read Usage", sessions: "List Sessions", session: "Read Session",
-  } as const;
-  for (const [name, type, description] of queryTools) {
+  for (const [name, type, title, description] of queryTools) {
     const variant = variantsOf(querySchema).find((schema) => (schema.shape as any).type.value === type)!;
     const inputSchema = queryInputSchema(type, withoutFields(variant, "type"));
     registerTool(name, {
-      title: queryTitles[type], description,
+      title, description,
       inputSchema, outputSchema: queryOutputSchema(type),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
     }, async (input, context) => queryResult(backend, { ...input, type } as QueryInput, context.mcpReq.signal));
   }
   registerTool("opencode.codexQuota", {
     title: "Read Codex Quota",
-    description: "Read sanitized Codex quota windows and reset times through the native plugin's read-only App Server client. Does not admit a model turn or return OpenCode token totals or ChatGPT Plus message limits.",
+    description: "Read Codex usage limits and reset times without starting a turn. OpenCode token counts are available from opencode.usage.",
     inputSchema: z.object({}).strict(), outputSchema: queryOutputSchema("codexQuota"),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   }, async (_input, context) => queryResult(backend, { runtime: "codex", type: "usage" }, context.mcpReq.signal));
 
   const actTools = [
-    ["opencode.steer", "steer", "Steer an active native session with a prompt and optional attachments. The returned message ID is canonical; never retry uncertain submission.", false, true, true, false],
-    ["opencode.cancelInbox", "cancelInbox", "Cancel one exact pending inbox item in its owning session. Verify the returned pending status; do not retry uncertain cancellation.", false, true, false, false],
-    ["opencode.updateInbox", "updateInbox", "Change delivery for one exact pending inbox item. Reconcile pending state before retrying an uncertain update.", false, false, false, true],
-    ["opencode.compact", "compact", "Admit native session compaction using steer or queue delivery. This is not completion; verify the exact returned inbox message.", false, true, true, false],
-    ["opencode.invokeCommand", "command", "Admit one catalogued native session command with optional prompt attachments. Upstream supplies no message identity; do not retry uncertain submission.", false, true, true, false],
-    ["opencode.invokeSkill", "invokeSkill", "Invoke one canonical native session skill. Upstream supplies no message identity; do not retry uncertain submission.", false, true, true, false],
-    ["opencode.interrupt", "interrupt", "Interrupt execution in one exact native session. This preserves the conversation; verify native state rather than retrying uncertainty.", false, true, true, false],
-    ["opencode.respondPermission", "respondPermission", "Answer one exact pending permission request. Codex requires an offered optionId; OpenCode requires a decision. Approving may authorize external effects.", false, true, true, false],
-    ["opencode.respondForm", "respondForm", "Submit an answer to one exact native pending form. The answer may authorize follow-on work; do not retry uncertain submission.", false, true, true, false],
-    ["opencode.cancelForm", "cancelForm", "Cancel one exact pending native form; this does not cancel the session worker.", false, true, false, false],
-    ["opencode.delete", "delete", "Delete one exact idle native session. Runtime is mandatory; pending actions, active work, or unverifiable safety state block deletion.", false, true, false, false],
-    ["opencode.revertStage", "revertStage", "Stage a native session revert for one canonical message. Files are not restored until the separate revert commit action.", false, false, false, false],
-    ["opencode.revertClear", "revertClear", "Clear staged native session revert state without restoring files.", false, false, false, true],
-    ["opencode.revertCommit", "revertCommit", "Commit the currently staged native session revert; this changes workspace files and must not be retried when uncertain.", false, true, true, false],
-    ["opencode.switchModel", "switchModel", "Select a canonical model and optional variant for one native session; persisted selection is read back.", false, false, false, true],
-    ["opencode.switchAgent", "switchAgent", "Select one canonical executing agent for a native session; persisted selection is read back. This does not create or edit an agent.", false, false, false, true],
-    ["opencode.setPermissions", "setPermissions", "Replace ordered native session permission rules and verify persisted readback. Rules can broaden agent policy.", false, false, false, true],
-    ["opencode.removeSavedApproval", "removeSavedApproval", "Remove one exact project saved approval with absent-target readback; never retry uncertain removal.", false, true, false, false],
-    ["opencode.synthetic", "synthetic", "Create one native synthetic inbox item, optionally delivering or resuming work. Preserve its returned inbox identity; do not retry uncertain creation.", false, true, true, false],
+    ["opencode.steer", "steer", "Steer Active Worker", "Steer an active native session with a prompt and optional attachments. The returned message ID is canonical; never retry uncertain submission.", true, true, false],
+    ["opencode.cancelInbox", "cancelInbox", "Cancel Queued Message", "Cancel one exact pending inbox item in its owning session. Verify the returned pending status; do not retry uncertain cancellation.", true, false, false],
+    ["opencode.updateInbox", "updateInbox", "Change Message Delivery", "Change delivery for one exact pending inbox item. Reconcile pending state before retrying an uncertain update.", false, false, true],
+    ["opencode.compact", "compact", "Compact Session", "Admit native session compaction using steer or queue delivery. This is not completion; verify the exact returned inbox message.", true, true, false],
+    ["opencode.invokeCommand", "command", "Run Session Command", "Admit one catalogued native session command with optional prompt attachments. Upstream supplies no message identity; do not retry uncertain submission.", true, true, false],
+    ["opencode.invokeSkill", "invokeSkill", "Invoke Session Skill", "Invoke one canonical native session skill. Upstream supplies no message identity; do not retry uncertain submission.", true, true, false],
+    ["opencode.interrupt", "interrupt", "Interrupt Worker", "Interrupt execution in one exact native session. This preserves the conversation; verify native state rather than retrying uncertainty.", true, true, false],
+    ["opencode.respondPermission", "respondPermission", "Answer Permission Request", "Answer one exact pending permission request. Codex requires an offered optionId; OpenCode requires a decision. Approving may authorize external effects.", true, true, false],
+    ["opencode.respondForm", "respondForm", "Submit Form Response", "Submit an answer to one exact native pending form. The answer may authorize follow-on work; do not retry uncertain submission.", true, true, false],
+    ["opencode.cancelForm", "cancelForm", "Cancel Form", "Cancel one exact pending native form; this does not cancel the session worker.", true, false, false],
+    ["opencode.delete", "delete", "Delete Idle Session", "Delete one exact idle native session. Runtime is mandatory; pending actions, active work, or unverifiable safety state block deletion.", true, false, false],
+    ["opencode.revertStage", "revertStage", "Stage Revert", "Stage a native session revert for one canonical message. Files are not restored until the separate revert commit action.", false, false, false],
+    ["opencode.revertClear", "revertClear", "Clear Staged Revert", "Clear staged native session revert state without restoring files.", false, false, true],
+    ["opencode.revertCommit", "revertCommit", "Apply Staged Revert", "Commit the currently staged native session revert; this changes workspace files and must not be retried when uncertain.", true, true, false],
+    ["opencode.switchModel", "switchModel", "Switch Session Model", "Change one session's model and optional variant, then verify the saved selection.", false, false, true],
+    ["opencode.switchAgent", "switchAgent", "Switch Session Agent", "Select one canonical executing agent for a native session; persisted selection is read back. This does not create or edit an agent.", false, false, true],
+    ["opencode.setPermissions", "setPermissions", "Set Session Permissions", "Replace ordered native session permission rules and verify persisted readback. Rules can broaden agent policy.", false, false, true],
+    ["opencode.removeSavedApproval", "removeSavedApproval", "Remove Saved Approval", "Remove one exact project saved approval with absent-target readback; never retry uncertain removal.", true, false, false],
+    ["opencode.synthetic", "synthetic", "Create Synthetic Message", "Create one native synthetic inbox item, optionally delivering or resuming work. Preserve its returned inbox identity; do not retry uncertain creation.", true, true, false],
   ] as const;
-  for (const [name, action, description, readOnlyHint, destructiveHint, openWorldHint, idempotentHint] of actTools) {
+  for (const [name, action, title, description, destructiveHint, openWorldHint, idempotentHint] of actTools) {
     const variant = variantsOf(actSchema).find((schema) => (schema.shape as any).action.value === action)!;
     let inputSchema = withoutFields(variant, "action");
     if (!CODEX_ACTIONS.has(action)) inputSchema = inputSchema.safeExtend({ runtime: opencodeRuntimeSchema });
     if (action === "respondPermission") inputSchema = inputSchema.refine((input: any) => input.runtime === "codex" ? !!input.optionId && input.decision === undefined && input.message === undefined : !!input.decision && input.optionId === undefined, { message: "Codex requires optionId; OpenCode requires decision" }).meta({ if: { properties: { runtime: { const: "codex" } }, required: ["runtime"] }, then: { required: ["optionId"], not: { anyOf: [{ required: ["decision"] }, { required: ["message"] }] } }, else: { required: ["decision"], not: { required: ["optionId"] } } });
     registerTool(name, {
-      title: `OpenCode ${action}`,
+      title,
       description,
       inputSchema,
       outputSchema: outputVariant(outputSchemas.act, "action", action),
-      annotations: { readOnlyHint, destructiveHint, openWorldHint, idempotentHint },
+      annotations: { readOnlyHint: false, destructiveHint, openWorldHint, idempotentHint },
     }, async (input) => structuredResult(await backend.act({ ...input, action } as any)));
   }
 

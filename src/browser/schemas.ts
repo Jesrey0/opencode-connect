@@ -44,12 +44,16 @@ export const actionSchema = exposedUnion("action", [
   z.object({ ...action, action: z.literal("scroll"), ...ref, deltaX: z.number().int().min(-10000).max(10000).optional().describe("Horizontal displacement; omission means zero."), deltaY: z.number().int().min(-10000).max(10000) }),
   z.object({ ...action, action: z.literal("navigate"), url: z.url().max(4096).refine(value => /^https?:\/\//.test(value), "HTTP/HTTPS navigation only") }),
 ]);
-// Distinct MCP tool contracts: explicit, bounded actions, without a generic
-// model-visible operation selector. The union remains our private backend wire.
-export const browserActionInputs = Object.fromEntries(actionSchema.options.map(variant => [
-  variant.shape.action.value as string,
-  withoutFields(variant, "action"),
-])) as Record<string, z.ZodObject>;
+// Only the public click tool takes a gesture. The worker retains its native actions.
+export const browserActionInputs: Record<string, z.ZodObject> = {};
+for (const variant of actionSchema.options) {
+  const kind = variant.shape.action.value;
+  if (kind === "rightClick" || kind === "doubleClick") continue;
+  const input = withoutFields(variant, "action");
+  browserActionInputs[kind] = kind === "click"
+    ? input.extend({ gesture: z.enum(["left", "right", "double"]).optional().describe("Defaults to a single left click.") })
+    : input;
+}
 const workflowSteps = actionSchema.options.filter(variant => ["click", "fill", "typeText", "select", "keypress", "upload"].includes(variant.shape.action.value)).map(variant =>
   withoutFields(variant, "leaseId", "authorized", "elementRef").safeExtend({ target: browserTarget, expected: conditionSchema }).meta(variant.meta() ?? {}));
 // A workflow repeats the same target, postcondition and timeout in every

@@ -46,7 +46,8 @@ const samples = { readiness: [], recovery: [] };
 const measure = async detail => {
   const before = { requests: native.requests.length, connections };
   const start = performance.now();
-  const response = await client.callTool({ name: `status.${detail}`, arguments: {} });
+  const name = detail === "readiness" ? "connector.readiness" : "opencode.recovery";
+  const response = await client.callTool({ name, arguments: {} });
   const elapsedMs = performance.now() - start;
   assert.notEqual(response.isError, true);
   const result = response.structuredContent;
